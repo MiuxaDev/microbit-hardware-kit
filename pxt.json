@@ -1,0 +1,22 @@
+{
+    "name": "microbit-hardware-kit",
+    "version": "0.1.0",
+    "description": "Modular MakeCode micro:bit drivers for a 20x4 I2C LCD, Lonely Binary keypad, ILI9341 SPI TFT, graphics primitives, and PN532 NFC/RFID.",
+    "license": "MIT",
+    "dependencies": {
+        "core": "*"
+    },
+    "files": [
+        "README.md",
+        "src/lcd20x4.ts",
+        "src/lonelybinary_keypad.ts",
+        "src/ili9341.ts",
+        "src/graphics.ts",
+        "src/pn532.ts"
+    ],
+    "public": true,
+    "supportedTargets": [
+        "microbit"
+    ],
+    "preferredEditor": "tsprj"
+}

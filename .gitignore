@@ -1,0 +1,6 @@
+*.hex
+*.js.map
+node_modules/
+.pxt/
+.DS_Store
+Thumbs.db
