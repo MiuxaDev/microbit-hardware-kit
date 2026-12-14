@@ -546,6 +546,14 @@ namespace PN532 {
     //% page.min=0 page.max=252 page.defl=4
     //% weight=90
     export function readFourPages(page: number): string {
+        if (!requireType2()) return ""
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return ""
+        const firstPageAfterUserMemory = 4 + Math.ceil(capacity / 4)
+        if (page < 4 || page + 3 >= firstPageAfterUserMemory) {
+            lastError = "Read range must stay inside the tag's user-memory pages"
+            return ""
+        }
         const data = readType2FourPages(page)
         return data.length == 16 ? bytesToHex(data, 16) : ""
     }
