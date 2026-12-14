@@ -4,13 +4,19 @@
  * Supports firmware identification, SAM normal-mode configuration, and
  * ISO14443A passive-target UID polling.
  */
-//% color=#A35D32 icon="\uf2c2" weight=60
+//% color=#A35D32 icon="\uf2c2" weight=60 block="NFC PN532"
+//% groups='["Setup","Read","Write","Status","Advanced"]'
 namespace PN532 {
     let deviceAddress = 0x24
     let initialized = false
     let lastError = ""
     let timeoutMs = 800
     let firmware = ""
+    let activeTarget = 1
+    let activeSelRes = 0
+    let activeUid = ""
+    let activeCapacity = 0
+    let lastActionOk = false
 
     function readStatus(): number {
         return pins.i2cReadNumber(deviceAddress, NumberFormat.UInt8LE, false) & 0xFF
@@ -144,11 +150,7 @@ namespace PN532 {
         return response
     }
 
-    /** Initialize the PN532 on I2C, verify firmware, and configure normal SAM reader mode. */
-    //% blockId=fox_pn532_initialize block="initialize PN532 at I2C address %address"
-    //% address.min=0 address.max=127 address.defl=36
-    //% weight=100
-    export function initialize(address: number = 0x24): boolean {
+    function initializeDevice(address: number): boolean {
         deviceAddress = address & 0x7F
         initialized = false
         lastError = ""
@@ -174,16 +176,41 @@ namespace PN532 {
         return true
     }
 
+    /**
+     * Initialize the PN532 on I2C, verify firmware, and configure normal SAM reader mode.
+     * Use "last action succeeded" or "PN532 last error" afterwards to check the result.
+     */
+    //% blockId=fox_pn532_initialize block="initialize PN532 at I2C address %address"
+    //% address.min=0 address.max=127 address.defl=36
+    //% group="Setup" weight=100
+    export function initialize(address: number = 0x24): void {
+        lastActionOk = initializeDevice(address)
+    }
+
     /** Return the PN532 firmware version string, for example 1.6. */
     //% blockId=fox_pn532_firmware block="PN532 firmware version"
-    //% weight=90
+    //% group="Setup" weight=90
     export function firmwareVersion(): string {
         return firmware
     }
 
+    /** Return true if the last initialize or write action worked. */
+    //% blockId=fox_pn532_last_ok block="NFC last action succeeded"
+    //% group="Status" weight=100
+    export function lastActionSucceeded(): boolean {
+        return lastActionOk
+    }
+
+    /** Return true when a card or tag is currently in range of the reader. */
+    //% blockId=fox_pn532_tag_present block="NFC tag detected"
+    //% group="Read" weight=100
+    export function tagDetected(): boolean {
+        return readCardUID().length > 0
+    }
+
     /** Scan for one ISO14443A / MIFARE card and return its UID as uppercase hexadecimal. Empty means no card. */
     //% blockId=fox_pn532_read_uid block="read NFC card UID"
-    //% weight=80
+    //% group="Read" weight=95
     export function readCardUID(): string {
         if (!initialized) {
             lastError = "PN532 is not initialized"
@@ -232,21 +259,21 @@ namespace PN532 {
     /** Set the maximum wait time for a PN532 response in milliseconds. */
     //% blockId=fox_pn532_timeout block="set PN532 response timeout %milliseconds ms"
     //% milliseconds.min=100 milliseconds.max=5000 milliseconds.defl=800
-    //% weight=70
+    //% group="Setup" weight=80 advanced=true
     export function setTimeout(milliseconds: number): void {
         timeoutMs = Math.max(100, Math.min(5000, milliseconds))
     }
 
     /** Return true after the PN532 has passed initialization. */
     //% blockId=fox_pn532_ready block="PN532 initialized"
-    //% weight=60
+    //% group="Setup" weight=85
     export function isReady(): boolean {
         return initialized
     }
 
     /** Return the most recent PN532 error. No-card is reported as a non-error for normal polling. */
     //% blockId=fox_pn532_error block="PN532 last error"
-    //% weight=50
+    //% group="Status" weight=90
     export function getLastError(): string {
         return lastError == "No card present" ? "" : lastError
     }
@@ -254,10 +281,6 @@ namespace PN532 {
 
     // Type 2 tag operations use InDataExchange. A read command returns four
     // consecutive 4-byte pages; a write command updates exactly one page.
-    let activeTarget = 1
-    let activeSelRes = 0
-    let activeUid = ""
-    let activeCapacity = 0
 
     function byteToHex(value: number): string {
         const digits = "0123456789ABCDEF"
@@ -269,8 +292,19 @@ namespace PN532 {
         return digits.indexOf(value.toUpperCase())
     }
 
+    function isHexSeparator(ch: string): boolean {
+        return ch == " " || ch == ":" || ch == "," || ch == "-" ||
+            ch == "\t" || ch == "\n" || ch == "\r"
+    }
+
+    // MakeCode's static TypeScript has no regular expressions, so separators
+    // are stripped with a plain loop.
     function parseHexBytes(value: string): Buffer {
-        const clean = value.replace(/[\s:,-]/g, "")
+        let clean = ""
+        for (let i = 0; i < value.length; i++) {
+            const ch = value.charAt(i)
+            if (!isHexSeparator(ch)) clean += ch
+        }
         if (clean.length == 0 || (clean.length & 1) != 0) return pins.createBuffer(0)
         const result = pins.createBuffer(clean.length >> 1)
         for (let i = 0; i < result.length; i++) {
@@ -521,14 +555,17 @@ namespace PN532 {
     }
 
     function pushWscAttribute(output: number[], id: number, value: number[]): void {
-        output.push((id >> 8) & 0xFF, id & 0xFF)
-        output.push((value.length >> 8) & 0xFF, value.length & 0xFF)
+        // MakeCode's Array.push accepts a single value per call.
+        output.push((id >> 8) & 0xFF)
+        output.push(id & 0xFF)
+        output.push((value.length >> 8) & 0xFF)
+        output.push(value.length & 0xFF)
         for (let i = 0; i < value.length; i++) output.push(value[i] & 0xFF)
     }
 
     /** Return a tag technology summary based on its ISO14443A SAK value. */
     //% blockId=fox_pn532_tag_type block="NFC tag type"
-    //% weight=95
+    //% group="Read" weight=92
     export function tagType(): string {
         if (activeUid.length == 0) {
             lastError = "Scan a card first"
@@ -544,7 +581,7 @@ namespace PN532 {
     /** Read 16 bytes from four consecutive Type 2 pages (start page must be divisible by four). */
     //% blockId=fox_pn532_read_pages block="read 4 NFC pages starting at %page"
     //% page.min=0 page.max=252 page.defl=4
-    //% weight=90
+    //% group="Advanced" weight=70
     export function readFourPages(page: number): string {
         if (!requireType2()) return ""
         const capacity = type2UserCapacity()
@@ -562,7 +599,7 @@ namespace PN532 {
     //% blockId=fox_pn532_read_raw_memory block="read raw NFC memory from page %page for %pageCount pages"
     //% page.min=4 page.max=252 page.defl=4
     //% pageCount.min=4 pageCount.max=48 pageCount.defl=4
-    //% weight=88
+    //% group="Advanced" weight=68
     export function readRawMemory(page: number, pageCount: number): string {
         if (!requireType2()) return ""
         const capacity = type2UserCapacity()
@@ -589,8 +626,12 @@ namespace PN532 {
     /** Write raw Type 2 user memory from hexadecimal bytes. Input must contain complete four-byte pages. */
     //% blockId=fox_pn532_write_raw_memory block="write raw NFC memory at page %page hex %data"
     //% page.min=4 page.max=255 page.defl=4
-    //% weight=87
-    export function writeRawMemory(page: number, data: string): boolean {
+    //% group="Advanced" weight=58
+    export function writeRawMemory(page: number, data: string): void {
+        lastActionOk = writeRawMemoryInternal(page, data)
+    }
+
+    function writeRawMemoryInternal(page: number, data: string): boolean {
         if (!requireType2()) return false
         const bytes = parseHexBytes(data)
         if (bytes.length == 0 || (bytes.length & 3) != 0) {
@@ -617,8 +658,12 @@ namespace PN532 {
     /** Write exactly four bytes, supplied as eight hexadecimal characters, to a Type 2 user page. */
     //% blockId=fox_pn532_write_page block="write NFC page %page with hex %data"
     //% page.min=4 page.max=255 page.defl=4
-    //% weight=85
-    export function writePage(page: number, data: string): boolean {
+    //% group="Advanced" weight=56
+    export function writePage(page: number, data: string): void {
+        lastActionOk = writePageInternal(page, data)
+    }
+
+    function writePageInternal(page: number, data: string): boolean {
         const bytes = parseHexBytes(data)
         if (bytes.length != 4) {
             lastError = "Page data must be exactly 8 hexadecimal characters"
@@ -629,7 +674,7 @@ namespace PN532 {
 
     /** Read the first NDEF message as hexadecimal bytes. Reads at most 192 bytes of tag memory. */
     //% blockId=fox_pn532_read_ndef_hex block="read NFC NDEF message as hex"
-    //% weight=80
+    //% group="Advanced" weight=80
     export function readNdefHex(): string {
         const message = readNdefBuffer()
         return message.length > 0 ? bytesToHex(message, message.length) : ""
@@ -637,7 +682,7 @@ namespace PN532 {
 
     /** Return the type field of the first NDEF record, such as T, U, or a MIME type. */
     //% blockId=fox_pn532_ndef_type block="NFC NDEF record type"
-    //% weight=75
+    //% group="Read" weight=86
     export function readNdefRecordType(): string {
         const message = readNdefBuffer()
         if (message.length == 0) return ""
@@ -647,7 +692,7 @@ namespace PN532 {
 
     /** Read the first well-known NDEF Text record. Text decoding is ASCII-only. */
     //% blockId=fox_pn532_read_ndef_text block="read NFC NDEF text"
-    //% weight=70
+    //% group="Read" weight=90
     export function readNdefText(): string {
         const message = readNdefBuffer()
         if (message.length == 0) return ""
@@ -682,7 +727,7 @@ namespace PN532 {
 
     /** Read the first well-known NDEF URI record. */
     //% blockId=fox_pn532_read_ndef_url block="read NFC NDEF URL"
-    //% weight=65
+    //% group="Read" weight=88
     export function readNdefURL(): string {
         const message = readNdefBuffer()
         if (message.length == 0) return ""
@@ -709,8 +754,12 @@ namespace PN532 {
 
     /** Write a complete NDEF message supplied as hexadecimal bytes. Supports Type 2 tags with up to 190 message bytes. */
     //% blockId=fox_pn532_write_ndef_hex block="write NFC NDEF message hex %data"
-    //% weight=60
-    export function writeNdefHex(data: string): boolean {
+    //% group="Advanced" weight=60
+    export function writeNdefHex(data: string): void {
+        lastActionOk = writeNdefHexInternal(data)
+    }
+
+    function writeNdefHexInternal(data: string): boolean {
         const bytes = parseHexBytes(data)
         if (bytes.length == 0) {
             lastError = "NDEF input must be an even-length hexadecimal byte string"
@@ -723,8 +772,12 @@ namespace PN532 {
 
     /** Write an ASCII NDEF Text record. */
     //% blockId=fox_pn532_write_ndef_text block="write NFC text %text"
-    //% weight=55
-    export function writeNdefText(text: string): boolean {
+    //% group="Write" weight=100
+    export function writeNdefText(text: string): void {
+        lastActionOk = writeNdefTextInternal(text)
+    }
+
+    function writeNdefTextInternal(text: string): boolean {
         const values = asciiBytes(text)
         if (values.length != text.length || text.length > 180) {
             lastError = "Text must be printable ASCII and at most 180 characters"
@@ -737,8 +790,12 @@ namespace PN532 {
 
     /** Write an ASCII NDEF URI record. */
     //% blockId=fox_pn532_write_ndef_url block="write NFC URL %url"
-    //% weight=50
-    export function writeNdefURL(url: string): boolean {
+    //% group="Write" weight=95
+    export function writeNdefURL(url: string): void {
+        lastActionOk = writeNdefURLInternal(url)
+    }
+
+    function writeNdefURLInternal(url: string): boolean {
         let prefix = ""
         let prefixCode = 0
         if (url.indexOf("http://www.") == 0) { prefix = "http://www."; prefixCode = 1 }
@@ -758,8 +815,12 @@ namespace PN532 {
 
     /** Write a Wi-Fi Simple Configuration (WSC) NDEF record for WPA2-Personal/AES. */
     //% blockId=fox_pn532_write_wifi block="write Wi-Fi NFC config SSID %ssid password %password"
-    //% weight=45
-    export function writeWiFi(ssid: string, password: string): boolean {
+    //% group="Write" weight=90
+    export function writeWiFi(ssid: string, password: string): void {
+        lastActionOk = writeWiFiInternal(ssid, password)
+    }
+
+    function writeWiFiInternal(ssid: string, password: string): boolean {
         const ssidBytes = asciiBytes(ssid)
         const passwordBytes = asciiBytes(password)
         if (ssid.length < 1 || ssid.length > 32 || ssidBytes.length != ssid.length) {
