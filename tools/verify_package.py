@@ -43,7 +43,7 @@ required_pn532_blocks = [
     "writeNdefHex", "writeNdefText", "writeNdefURL", "writeWiFi",
 ]
 missing_pn532 = [name for name in required_pn532_blocks if not re.search(
-    r"export function\\s+" + re.escape(name) + r"\\s*\\(", pn532
+    r"export function\s+" + re.escape(name) + r"\s*\(", pn532
 )]
 if missing_pn532:
     raise SystemExit("Missing PN532 blocks: " + ", ".join(missing_pn532))
