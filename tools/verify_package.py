@@ -38,8 +38,8 @@ if not example.is_file():
 
 pn532 = (root / "src/pn532.ts").read_text(encoding="utf-8")
 required_pn532_blocks = [
-    "readCardUID", "tagType", "readFourPages", "writePage",
-    "readNdefHex", "readNdefText", "readNdefURL",
+    "readCardUID", "tagType", "readFourPages", "readRawMemory",
+    "writeRawMemory", "writePage", "readNdefHex", "readNdefText", "readNdefURL",
     "writeNdefHex", "writeNdefText", "writeNdefURL", "writeWiFi",
 ]
 missing_pn532 = [name for name in required_pn532_blocks if not re.search(
