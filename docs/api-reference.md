@@ -62,9 +62,22 @@
 |---|---|
 | `PN532.initialize(address = 0x24)` | Read firmware and enter normal SAM reader mode |
 | `PN532.firmwareVersion()` | Firmware version string |
-| `PN532.readCardUID()` | Read one ISO14443A card UID as hex text |
-| `PN532.setTimeout(milliseconds)` | Set command-response timeout |
+| `PN532.readCardUID()` | Scan for one ISO14443A tag and return its UID as hex text |
+| `PN532.tagType()` | Return a best-effort SAK-based tag family description |
+| `PN532.readFourPages(page)` | Read 16 bytes from four consecutive Type 2 user-memory pages as hex |
+| `PN532.readRawMemory(page, pageCount)` | Read raw user-memory bytes as hex; page count must be a multiple of four |
+| `PN532.writeRawMemory(page, hex)` | Write arbitrary raw bytes to user memory; data must contain complete four-byte pages |
+| `PN532.writePage(page, hex)` | Write exactly four bytes to a Type 2 user-memory page |
+| `PN532.readNdefHex()` | Read the first NDEF message as hexadecimal bytes |
+| `PN532.readNdefRecordType()` | Return the first NDEF record type, such as `T`, `U`, or a MIME type |
+| `PN532.readNdefText()` | Decode the first NDEF Text record (printable ASCII) |
+| `PN532.readNdefURL()` | Decode the first NDEF URI record (printable ASCII) |
+| `PN532.writeNdefHex(hex)` | Write a complete custom NDEF message as hex, including multiple records (up to 190 message bytes) |
+| `PN532.writeNdefText(text)` | Write a printable-ASCII NDEF Text record |
+| `PN532.writeNdefURL(url)` | Write a printable-ASCII NDEF URI record |
+| `PN532.writeWiFi(ssid, password)` | Write WPA2-Personal/AES Wi-Fi WSC NDEF configuration |
+| `PN532.setTimeout(milliseconds)` | Set PN532 command-response timeout |
 | `PN532.isReady()` | Initialization state |
 | `PN532.getLastError()` | Last protocol/transport error |
 
-PN532 support currently uses I2C mode and ISO14443A polling only. See the NXP user manual and Adafruit's I2C implementation notes before extending the transport.
+Type 2 page/NDEF operations require a valid Capability Container and are bounded by its advertised user-memory size. NDEF reading is capped at 192 bytes. The convenience text and URL decoders currently support printable ASCII; use hexadecimal NDEF APIs for other data. MIFARE Classic sector authentication and ISO-DEP / Type 4 APDU operations are not implemented. The Wi-Fi helper supports WPA2-Personal with AES only. The driver uses PN532 ACK/ready handling and the configured command timeout; physical timing and write behavior still require validation on the target breakout.

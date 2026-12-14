@@ -6,7 +6,7 @@ A modular MakeCode extension pack for the BBC micro:bit. Import this GitHub repo
 - `LonelyBinaryKeypad` — Lonely Binary 4x4 PCF8574 I2C matrix keypad, with configurable row mapping.
 - `TFT9341` — ILI9341 240x320 SPI TFT driver with buffered RGB565 fills.
 - `Graphics` — immediate-mode drawing primitives built on `TFT9341`.
-- `PN532` — PN532 I2C NFC/RFID initialization, firmware information, and ISO14443A UID polling.
+- `PN532` — PN532 I2C initialization, ISO14443A UID/type detection, Type 2 tag memory access, and NDEF read/write helpers (text, URL, Wi-Fi WSC, and custom NDEF).
 
 The TypeScript source is split into separate files under `src/`. This is one MakeCode extension package with several independent namespaces, so it can be imported through a single GitHub URL and avoids inter-extension dependency chains.
 
@@ -113,9 +113,22 @@ Graphics.text("SCORE 12", 10, 280, 0xFFFF, 2)
 
 ## PN532 support scope
 
-The first implementation targets PN532 modules configured for I2C and ISO14443A / MIFARE passive-target polling. It includes firmware query, normal SAM reader configuration, ACK/response frame validation, and card UID reading. It does not currently implement MIFARE sector authentication, block reads/writes, NDEF parsing, target mode, or SPI/UART operation. The protocol driver has source-level packet checks but still needs a physical reader test.
+The PN532 driver targets I2C-mode readers and ISO14443A passive-tag polling. It includes firmware query, normal SAM reader configuration, ACK/response frame validation, UID and SAK-based tag information, Type 2 user-memory reads/writes, and NDEF helpers.
 
-A card scan returns an uppercase hexadecimal UID string separated by spaces, or an empty string when there is no card. It is intended for identifying a tag, not as a secure authentication mechanism by itself.
+Supported MakeCode blocks include:
+
+- Scan a card and read its UID; identify the reported ISO14443A tag family.
+- Read four consecutive Type 2 user-memory pages as hexadecimal bytes.
+- Read the first NDEF message as hexadecimal, or decode its first Text or URI record.
+- Write a Text record, URI record, Wi-Fi Simple Configuration (WSC) record, or a custom NDEF message supplied as hexadecimal bytes.
+- Write a single four-byte Type 2 user-memory page and inspect the last error.
+- Read and write raw Type 2 user-memory bytes as hexadecimal, without choosing a specialized NDEF format.
+
+NDEF and page operations require a Type 2 tag with a valid Capability Container, such as a compatible NTAG21x or Ultralight-family tag. MIFARE Classic sector operations and ISO-DEP / Type 4 APDU operations are not implemented. The NDEF reader is deliberately bounded to the first 192 bytes to limit RAM and I2C traffic on the micro:bit. Text and URI convenience blocks currently decode printable ASCII; use the hexadecimal NDEF blocks for other payloads. `writeNdefHex()` accepts a complete custom NDEF message, so advanced users can encode multiple records in one message. `readRawMemory()` and `writeRawMemory()` expose raw Type 2 user-memory bytes without NDEF parsing. Raw reads use page counts in multiples of four; raw writes accept complete four-byte pages. Writes are checked against the tag's advertised user-memory capacity and do not write outside that area. A tag may still reject a write if its memory is locked or read-only.
+
+The Wi-Fi block creates a WPA2-Personal/AES WSC NDEF record. It accepts a printable ASCII SSID (1–32 characters) and WPA2 password (8–63 characters); it does not configure every Wi-Fi security mode. Only write Wi-Fi details to a tag you control, and treat the tag as containing a password once written.
+
+A card scan returns an uppercase hexadecimal UID string separated by spaces, or an empty string when there is no card. A UID is an identifier, not a secure authentication mechanism. The driver waits for PN532 ACK/ready responses and uses the configured command timeout rather than relying on fixed arbitrary delays. The source changes have not yet been tested on a physical PN532 reader; verify with your exact breakout before relying on writes.
 
 ## Example project
 
