@@ -558,6 +558,62 @@ namespace PN532 {
         return data.length == 16 ? bytesToHex(data, 16) : ""
     }
 
+    /** Read raw Type 2 user memory as hexadecimal. Page count must be a multiple of four. */
+    //% blockId=fox_pn532_read_raw_memory block="read raw NFC memory from page %page for %pageCount pages"
+    //% page.min=4 page.max=252 page.defl=4
+    //% pageCount.min=4 pageCount.max=48 pageCount.defl=4
+    //% weight=88
+    export function readRawMemory(page: number, pageCount: number): string {
+        if (!requireType2()) return ""
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return ""
+        if (page < 4 || pageCount < 4 || (pageCount & 3) != 0) {
+            lastError = "Start at user page 4 or later; page count must be a positive multiple of four"
+            return ""
+        }
+        const firstPageAfterUserMemory = 4 + Math.ceil(capacity / 4)
+        if (page + pageCount > firstPageAfterUserMemory) {
+            lastError = "Raw read range exceeds this tag's user memory"
+            return ""
+        }
+        let result = ""
+        for (let offset = 0; offset < pageCount; offset += 4) {
+            const data = readType2FourPages(page + offset)
+            if (data.length != 16) return ""
+            result += bytesToHex(data, 16)
+        }
+        lastError = ""
+        return result
+    }
+
+    /** Write raw Type 2 user memory from hexadecimal bytes. Input must contain complete four-byte pages. */
+    //% blockId=fox_pn532_write_raw_memory block="write raw NFC memory at page %page hex %data"
+    //% page.min=4 page.max=255 page.defl=4
+    //% weight=87
+    export function writeRawMemory(page: number, data: string): boolean {
+        if (!requireType2()) return false
+        const bytes = parseHexBytes(data)
+        if (bytes.length == 0 || (bytes.length & 3) != 0) {
+            lastError = "Raw memory data must be hex bytes in complete four-byte pages"
+            return false
+        }
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return false
+        const firstPageAfterUserMemory = 4 + Math.ceil(capacity / 4)
+        const pageCount = bytes.length >> 2
+        if (page < 4 || page + pageCount > firstPageAfterUserMemory) {
+            lastError = "Raw write range exceeds this tag's user memory"
+            return false
+        }
+        for (let offset = 0; offset < bytes.length; offset += 4) {
+            const pageData = pins.createBuffer(4)
+            for (let i = 0; i < 4; i++) pageData.setUint8(i, bytes.getUint8(offset + i))
+            if (!writeType2Page(page + (offset >> 2), pageData)) return false
+        }
+        lastError = ""
+        return true
+    }
+
     /** Write exactly four bytes, supplied as eight hexadecimal characters, to a Type 2 user page. */
     //% blockId=fox_pn532_write_page block="write NFC page %page with hex %data"
     //% page.min=4 page.max=255 page.defl=4
