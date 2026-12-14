@@ -197,6 +197,8 @@ namespace PN532 {
         const frameDataLength = response.getUint8(3)
         const targetCount = response.getUint8(7)
         if (targetCount == 0) {
+            activeUid = ""
+            activeCapacity = 0
             lastError = "No card present"
             return ""
         }
@@ -208,6 +210,7 @@ namespace PN532 {
         }
         activeTarget = response.getUint8(8)
         activeSelRes = response.getUint8(11)
+        activeCapacity = 0
         const uidLength = response.getUint8(12)
         if (uidLength < 1 || uidLength > 10 || frameDataLength < 8 + uidLength) {
             lastError = "PN532 returned an invalid UID length"
@@ -254,6 +257,7 @@ namespace PN532 {
     let activeTarget = 1
     let activeSelRes = 0
     let activeUid = ""
+    let activeCapacity = 0
 
     function byteToHex(value: number): string {
         const digits = "0123456789ABCDEF"
@@ -308,8 +312,8 @@ namespace PN532 {
 
     function readType2FourPages(startPage: number): Buffer {
         if (!requireType2()) return pins.createBuffer(0)
-        if (startPage < 0 || startPage > 252 || (startPage & 3) != 0) {
-            lastError = "Start page must be 0..252 and divisible by 4"
+        if (startPage < 0 || startPage > 252) {
+            lastError = "Start page must be between 0 and 252"
             return pins.createBuffer(0)
         }
         const response = sendCommand(0x40, [activeTarget, 0x30, startPage], 17)
@@ -327,10 +331,29 @@ namespace PN532 {
         return result
     }
 
+    function type2UserCapacity(): number {
+        if (activeCapacity > 0) return activeCapacity
+        const cc = readType2FourPages(0)
+        if (cc.length != 16 || cc.getUint8(12) != 0xE1) {
+            lastError = "Tag has no valid Type 2 Capability Container"
+            return 0
+        }
+        const capacity = cc.getUint8(14) * 8
+        if (capacity < 16) {
+            lastError = "Type 2 tag reports an invalid user-memory size"
+            return 0
+        }
+        activeCapacity = capacity
+        return capacity
+    }
+
     function writeType2Page(page: number, bytes: Buffer): boolean {
         if (!requireType2()) return false
-        if (page < 4 || page > 255) {
-            lastError = "Writable user pages start at page 4"
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return false
+        const firstPageAfterUserMemory = 4 + Math.ceil(capacity / 4)
+        if (page < 4 || page >= firstPageAfterUserMemory) {
+            lastError = "Page is outside the tag's writable user-memory area"
             return false
         }
         if (bytes.length != 4) {
@@ -390,13 +413,18 @@ namespace PN532 {
 
     function readNdefBuffer(): Buffer {
         if (!requireType2()) return pins.createBuffer(0)
-        // 12 reads cover 192 bytes, enough for common text, URL, and Wi-Fi records
-        // while keeping memory and I2C traffic bounded on the micro:bit.
-        const raw = pins.createBuffer(192)
-        for (let block = 0; block < 12; block++) {
+        // Read at most 192 bytes to keep RAM use and I2C traffic bounded.
+        // The Capability Container prevents reads beyond smaller Type 2 tags.
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return pins.createBuffer(0)
+        const bytesToRead = Math.min(capacity, 192)
+        const raw = pins.createBuffer(bytesToRead)
+        const blocks = Math.ceil(bytesToRead / 16)
+        for (let block = 0; block < blocks; block++) {
             const part = readType2FourPages(4 + block * 4)
             if (part.length != 16) return pins.createBuffer(0)
-            for (let i = 0; i < 16; i++) raw.setUint8(block * 16 + i, part.getUint8(i))
+            const count = Math.min(16, bytesToRead - block * 16)
+            for (let i = 0; i < count; i++) raw.setUint8(block * 16 + i, part.getUint8(i))
         }
         return findNdefMessage(raw)
     }
@@ -420,6 +448,10 @@ namespace PN532 {
                 message.getUint8(offset + 2) * 0x100 +
                 message.getUint8(offset + 3)
             offset += 4
+        }
+        if ((flags & 0x08) != 0 && offset >= message.length) {
+            lastError = "NDEF record ID length is missing"
+            return pins.createBuffer(0)
         }
         const idLength = (flags & 0x08) != 0 ? message.getUint8(offset++) : 0
         const endType = offset + typeLength
@@ -465,6 +497,12 @@ namespace PN532 {
         if (!requireType2()) return false
         if (message.length < 1 || message.length > 190) {
             lastError = "NDEF message must contain 1..190 bytes"
+            return false
+        }
+        const capacity = type2UserCapacity()
+        if (capacity == 0) return false
+        if (message.length + 3 > capacity) {
+            lastError = "NDEF message is too large for this tag's user memory"
             return false
         }
         const tlv: number[] = [0x03, message.length]
